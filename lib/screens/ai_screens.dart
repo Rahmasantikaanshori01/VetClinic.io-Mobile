@@ -1,445 +1,461 @@
 import 'package:flutter/material.dart';
-import '../core/constants/app_constants.dart';
+
+import '../core/network/api_client.dart';
 import '../core/theme/theme_provider.dart';
-import '../core/icons/vet_icons.dart';
 import '../models/models.dart';
+import '../state/app_controller.dart';
 import '../widgets/custom_header.dart';
 
 class AIChatScreen extends StatefulWidget {
-  final Function(String screen) onNavigate;
-
   const AIChatScreen({super.key, required this.onNavigate});
+
+  final ValueChanged<String> onNavigate;
 
   @override
   State<AIChatScreen> createState() => _AIChatScreenState();
 }
 
 class _AIChatScreenState extends State<AIChatScreen> {
-  final List<AIMessage> _messages = [];
-  final _inputController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  bool _isTyping = false;
+  final _inputCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  int? _selectedPetId;
+  bool _sending = false;
+  bool _initDone = false;
 
-  final List<String> _suggestions = [
-    'Bagaimana menjaga kesehatan kucing?',
-    'Persiapan sebelum ke klinik',
-    'Jadwal vaksin yang umum',
-  ];
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initDone) {
+      _initDone = true;
+      final app = AppStateScope.of(context);
+      _selectedPetId = app.selectedPet?.numericId ??
+          (app.pets.isNotEmpty ? app.pets.first.numericId : null);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        app.refreshAiConversations();
+      });
+    }
+  }
 
   @override
   void dispose() {
-    _inputController.dispose();
-    _scrollController.dispose();
+    _inputCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
-  void _sendMessage([String? textToSend]) {
-    final text = textToSend ?? _inputController.text.trim();
-    if (text.isEmpty) return;
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _inputCtrl.text).trim();
+    if (text.isEmpty || _sending) return;
+    if (preset == null) _inputCtrl.clear();
 
-    setState(() {
-      _messages.add(AIMessage(content: text, isUser: true, timestamp: 'Sekarang'));
-      _inputController.clear();
-      _isTyping = true;
-    });
+    setState(() => _sending = true);
+    final app = AppStateScope.of(context);
+    final privacy = app.currentUser?.preferences.privacy;
 
-    _scrollToBottom();
-
-    // Simulate AI response
-    Future.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) {
-        setState(() {
-          _isTyping = false;
-          _messages.add(
-            const AIMessage(
-              content:
-                  'Untuk menjaga kesehatan Mochi, pastikan pemberian nutrisi seimbang sesuai usianya, sediakan air bersih setiap saat, dan jadwalkan vaksinasi tahunan tepat waktu. Jika Mochi menunjukkan perubahan perilaku atau tanda-tanda sakit, segera buat jadwal periksa ke dokter hewan.',
-              isUser: false,
-              timestamp: 'Sekarang',
-            ),
+    try {
+      await app.sendAiMessage(
+        conversationId: app.activeAiConversation?.id,
+        petId: app.activeAiConversation?.petId ?? _selectedPetId,
+        message: text,
+        usePetProfile:
+            app.activeAiConversation?.usePetProfile ?? (privacy?.aiContext ?? true),
+        useMedicalHistory: app.activeAiConversation?.useMedicalHistory ??
+            (privacy?.shareMedicalRecords ?? true),
+      );
+      if (mounted && _scrollCtrl.hasClients) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (_scrollCtrl.hasClients) {
+          _scrollCtrl.animateTo(
+            _scrollCtrl.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
           );
-        });
-        _scrollToBottom();
+        }
       }
-    });
-  }
-
-  void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.displayMessage)));
       }
-    });
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final conv = app.activeAiConversation;
+    final messages = conv?.messages ?? const <AIMessage>[];
 
-    return Scaffold(
-      backgroundColor: palette.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            CustomHeader(
-              title: 'Tanya AI',
-              onBack: () => widget.onNavigate('home'),
-              action: IconButton(
-                icon: VetIcon(name: VetIconName.history, size: 20, color: palette.primary),
-                onPressed: () => widget.onNavigate('aiHistory'),
-              ),
-            ),
-            // Pet Context Strip
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: palette.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
-              ),
-              child: Row(
-                children: [
-                  Image.asset(AppConstants.mascotPath, width: 34, height: 34, fit: BoxFit.contain),
-                  const SizedBox(width: 10),
-                  Column(
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Konteks hewan', style: TextStyle(fontSize: 10.5, color: palette.muted)),
-                      Text('Mochi (Kucing Persia)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: palette.ink)),
+                      Text(
+                        'Tanya AI Veteriner',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: palette.ink,
+                        ),
+                      ),
+                      Text(
+                        conv?.petName != null
+                            ? 'Konteks: ${conv!.petName}'
+                            : 'Konsultasi perawatan awal hewan',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: palette.muted),
+                      ),
                     ],
                   ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Konteks hewan disesuaikan ke Mochi')),
-                      );
-                    },
-                    child: Text('Ganti', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: palette.primary)),
-                  ),
-                  IconButton(
-                    icon: VetIcon(name: VetIconName.settings, size: 18, color: palette.muted),
-                    onPressed: () => widget.onNavigate('aiSettings'),
-                  ),
-                ],
+                ),
+                const SizedBox(width: 8),
+                Row(
+                  children: [
+                    CircleIconButton(
+                      icon: Icons.add_comment_outlined,
+                      onPressed: () {
+                        setState(() => app.activeAiConversation = null);
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    CircleIconButton(
+                      icon: Icons.history_rounded,
+                      onPressed: () => widget.onNavigate('ai-history'),
+                    ),
+                    const SizedBox(width: 6),
+                    CircleIconButton(
+                      icon: Icons.tune_rounded,
+                      onPressed: () => widget.onNavigate('ai-settings'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (app.pets.isNotEmpty && conv == null)
+            SizedBox(
+              height: 40,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
+                children: app.pets.map((p) {
+                  final active = _selectedPetId == p.numericId;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text('${p.emoji} ${p.name}'),
+                      selected: active,
+                      onSelected: (_) =>
+                          setState(() => _selectedPetId = p.numericId),
+                    ),
+                  );
+                }).toList(),
               ),
             ),
-            const SizedBox(height: 6),
-
-            // Chat Body
-            Expanded(
-              child: ListView(
-                controller: _scrollController,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                children: [
-                  // Initial AI greeting
-                  _buildAIBubble(
-                    palette: palette,
-                    text:
-                        'Halo, Rahma! Aku asisten AI VetClinic.io. Aku bisa membantu informasi umum seputar nutrisi, kebersihan, perilaku, dan persiapan kunjungan Mochi.',
-                  ),
-                  const SizedBox(height: 12),
-                  // Disclaimer
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: palette.surface2,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: palette.lavender.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                'Tanya AI memberikan informasi edukasi perawatan awal dan bukan pengganti diagnosis dokter hewan.',
+                style: TextStyle(fontSize: 11, color: palette.ink),
+              ),
+            ),
+          ),
+          Expanded(
+            child: messages.isEmpty
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        VetIcon(name: VetIconName.shield, size: 16, color: palette.primary),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Informasi AI bersifat edukasi umum dan bukan pengganti diagnosis medis dokter hewan.',
-                            style: TextStyle(fontSize: 11.5, color: palette.ink, height: 1.3),
+                        Text(
+                          'Mulai Pertanyaan Cepat',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: palette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ...[
+                          'Jadwal vaksinasi rutin apa yang direkomendasikan?',
+                          'Apa tanda bahaya jika kucing tidak mau makan 24 jam?',
+                          'Persiapan sebelum membawa hewan kontrol ke klinik?',
+                        ].map(
+                          (q) => GestureDetector(
+                            onTap: () => _send(q),
+                            child: Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: palette.surface,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                q,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.ink,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Suggestions if no messages
-                  if (_messages.isEmpty) ...[
-                    Text(
-                      'Mungkin kamu ingin bertanya:',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: palette.muted),
-                    ),
-                    const SizedBox(height: 8),
-                    ..._suggestions.map((s) => GestureDetector(
-                          onTap: () => _sendMessage(s),
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: palette.surface,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    s,
-                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.ink),
+                  )
+                : ListView.builder(
+                    controller: _scrollCtrl,
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    itemCount: messages.length,
+                    itemBuilder: (_, idx) {
+                      final m = messages[idx];
+                      return Align(
+                        alignment: m.isUser
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Container(
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.of(context).size.width * 0.78,
+                          ),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: m.isUser ? palette.primary : palette.surface,
+                            border: m.isUser
+                                ? null
+                                : Border.all(
+                                    color: palette.muted.withValues(alpha: 0.14),
                                   ),
-                                ),
-                                VetIcon(name: VetIconName.arrow, size: 14, color: palette.primary),
-                              ],
+                            borderRadius: BorderRadius.only(
+                              topLeft: const Radius.circular(18),
+                              topRight: const Radius.circular(18),
+                              bottomLeft: Radius.circular(m.isUser ? 18 : 6),
+                              bottomRight: Radius.circular(m.isUser ? 6 : 18),
                             ),
                           ),
-                        )),
-                  ],
-
-                  // Messages list
-                  ..._messages.map((m) {
-                    if (m.isUser) {
-                      return _buildUserBubble(palette: palette, text: m.content);
-                    } else {
-                      return _buildAIBubble(palette: palette, text: m.content);
-                    }
-                  }),
-
-                  if (_isTyping)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8, bottom: 8),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: palette.surface,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: palette.primary),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                m.text,
+                                textAlign: TextAlign.left,
+                                softWrap: true,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.4,
+                                  color: m.isUser ? Colors.white : palette.ink,
                                 ),
-                                const SizedBox(width: 8),
-                                Text('VetBot sedang mengetik...', style: TextStyle(fontSize: 12, color: palette.muted)),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                m.time,
+                                textAlign: TextAlign.left,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: m.isUser
+                                      ? Colors.white.withValues(alpha: 0.78)
+                                      : palette.muted,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-
-            // Input Bar
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: palette.surface,
-                boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, -3)),
-                ],
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: VetIcon(name: VetIconName.plus, size: 20, color: palette.muted),
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Lampiran foto/catatan dipilih')),
+                        ),
                       );
                     },
                   ),
-                  Expanded(
-                    child: TextField(
-                      controller: _inputController,
-                      onSubmitted: (_) => _sendMessage(),
-                      style: TextStyle(fontSize: 14, color: palette.ink),
-                      decoration: InputDecoration(
-                        hintText: 'Ketik pertanyaan seputar hewan...',
-                        hintStyle: TextStyle(fontSize: 13, color: palette.muted.withValues(alpha: 0.7)),
-                        border: InputBorder.none,
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 94),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(22)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _inputCtrl,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: InputDecoration(
+                      hintText: 'Tulis pertanyaan seputar anabul...',
+                      hintStyle: TextStyle(color: palette.muted, fontSize: 13),
+                      filled: true,
+                      fillColor: palette.surface2,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
                       ),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
                     ),
                   ),
-                  Container(
-                    width: 40,
-                    height: 40,
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: _sending ? null : () => _send(),
+                  child: Container(
+                    width: 46,
+                    height: 46,
                     decoration: BoxDecoration(
                       color: palette.primary,
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    child: IconButton(
-                      icon: const VetIcon(name: VetIconName.send, size: 16, color: Colors.white),
-                      onPressed: () => _sendMessage(),
-                    ),
+                    child: _sending
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.send_rounded,
+                            color: Colors.white, size: 20),
                   ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAIBubble({required VetThemePalette palette, required String text}) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12, right: 36),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(6),
-          topRight: Radius.circular(18),
-          bottomLeft: Radius.circular(18),
-          bottomRight: Radius.circular(18),
-        ),
-        border: Border.all(color: palette.muted.withValues(alpha: 0.15)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: palette.primary.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: VetIcon(name: VetIconName.spark, size: 16, color: palette.primary),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(fontSize: 13.5, color: palette.ink, height: 1.45),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
-
-  Widget _buildUserBubble({required VetThemePalette palette, required String text}) {
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12, left: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: palette.primary,
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(18),
-            topRight: Radius.circular(6),
-            bottomLeft: Radius.circular(18),
-            bottomRight: Radius.circular(18),
-          ),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 13.5, color: Colors.white, height: 1.4),
-        ),
-      ),
-    );
-  }
 }
 
-class AIHistoryScreen extends StatefulWidget {
-  final Function(String screen) onNavigate;
+class AIHistoryScreen extends StatelessWidget {
+  const AIHistoryScreen({
+    super.key,
+    required this.onBack,
+    required this.onNavigate,
+  });
 
-  const AIHistoryScreen({super.key, required this.onNavigate});
-
-  @override
-  State<AIHistoryScreen> createState() => _AIHistoryScreenState();
-}
-
-class _AIHistoryScreenState extends State<AIHistoryScreen> {
-  final List<List<String>> _historyItems = [
-    ['Perawatan setelah vaksin', 'Hari ini · 09.32'],
-    ['Nutrisi kucing usia 2 tahun', 'Kemarin · 18.10'],
-    ['Persiapan sebelum ke klinik', '8 November · 11.24'],
-  ];
+  final VoidCallback onBack;
+  final ValueChanged<String> onNavigate;
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
 
     return Scaffold(
       backgroundColor: palette.bg,
       body: SafeArea(
-        child: Column(
-          children: [
-            CustomHeader(
-              title: 'Riwayat Tanya AI',
-              onBack: () => widget.onNavigate('ai'),
-              action: IconButton(
-                icon: VetIcon(name: VetIconName.plus, size: 20, color: palette.primary),
-                onPressed: () => widget.onNavigate('ai'),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CustomHeader(
+                title: 'Riwayat Konsultasi AI',
+                onBack: onBack,
+                action: app.aiConversations.isNotEmpty
+                    ? TextButton(
+                        onPressed: () async {
+                          await app.clearAllAiConversations();
+                        },
+                        child: const Text('Hapus Semua'),
+                      )
+                    : null,
               ),
-            ),
-            Expanded(
-              child: _historyItems.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Image.asset(AppConstants.mascotPath, width: 100, height: 100),
-                          const SizedBox(height: 14),
-                          Text('Belum ada percakapan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: palette.ink)),
-                          const SizedBox(height: 6),
-                          Text('Mulai tanyakan informasi umum tentang perawatan hewan.', style: TextStyle(fontSize: 13, color: palette.muted)),
-                        ],
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(20),
-                      itemCount: _historyItems.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (context, index) {
-                        final item = _historyItems[index];
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: palette.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: palette.muted.withValues(alpha: 0.15)),
-                          ),
-                          child: Row(
-                            children: [
-                              VetIcon(name: VetIconName.spark, size: 18, color: palette.primary),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => widget.onNavigate('ai'),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(item[0], style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: palette.ink)),
-                                      Text(item[1], style: TextStyle(fontSize: 11.5, color: palette.muted)),
-                                    ],
-                                  ),
+              const SizedBox(height: 16),
+              Expanded(
+                child: app.aiConversations.isEmpty
+                    ? Center(
+                        child: Text(
+                          'Belum ada riwayat percakapan Tanya AI.',
+                          style: TextStyle(color: palette.muted),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: app.aiConversations.length,
+                        itemBuilder: (_, idx) {
+                          final c = app.aiConversations[idx];
+                          return Dismissible(
+                            key: ValueKey(c.id),
+                            direction: DismissDirection.endToStart,
+                            onDismissed: (_) => app.deleteAiConversation(c.id),
+                            background: Container(
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 16),
+                              color: Colors.red.shade400,
+                              child: const Icon(Icons.delete_outline,
+                                  color: Colors.white),
+                            ),
+                            child: GestureDetector(
+                              onTap: () async {
+                                await app.openAiConversation(c.id);
+                                if (context.mounted) onBack();
+                              },
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: palette.surface,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            c.title,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: palette.ink,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${c.petName ?? 'Umum'} • ${c.updatedAt}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: palette.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(Icons.chevron_right_rounded,
+                                        color: palette.muted),
+                                  ],
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                                onPressed: () {
-                                  setState(() => _historyItems.removeAt(index));
-                                },
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -447,105 +463,96 @@ class _AIHistoryScreenState extends State<AIHistoryScreen> {
 }
 
 class AISettingsScreen extends StatefulWidget {
-  final Function(String screen) onNavigate;
+  const AISettingsScreen({super.key, required this.onBack});
 
-  const AISettingsScreen({super.key, required this.onNavigate});
+  final VoidCallback onBack;
 
   @override
   State<AISettingsScreen> createState() => _AISettingsScreenState();
 }
 
 class _AISettingsScreenState extends State<AISettingsScreen> {
-  bool _useProfile = true;
-  bool _useMedicalRecords = false;
+  bool _saving = false;
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final conv = app.activeAiConversation;
+    final privacy = app.currentUser?.preferences.privacy;
+    final useProfile = conv?.usePetProfile ?? (privacy?.aiContext ?? true);
+    final useMedical =
+        conv?.useMedicalHistory ?? (privacy?.shareMedicalRecords ?? true);
+
+    Future<void> updateSettings({bool? nextProfile, bool? nextMedical}) async {
+      setState(() => _saving = true);
+      try {
+        if (conv != null) {
+          await app.updateAiConsent(
+            conv.id,
+            usePetProfile: nextProfile,
+            useMedicalHistory: nextMedical,
+          );
+        }
+        if (app.currentUser != null) {
+          final prefs = app.currentUser!.preferences;
+          await app.updateProfile(
+            preferences: prefs.copyWith(
+              privacy: prefs.privacy.copyWith(
+                aiContext: nextProfile ?? prefs.privacy.aiContext,
+                shareMedicalRecords:
+                    nextMedical ?? prefs.privacy.shareMedicalRecords,
+              ),
+            ),
+          );
+        }
+      } on ApiException catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(e.displayMessage)));
+        }
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    }
 
     return Scaffold(
       backgroundColor: palette.bg,
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomHeader(
-                title: 'Pengaturan Tanya AI',
-                onBack: () => widget.onNavigate('ai'),
-              ),
-              const SizedBox(height: 14),
+              CustomHeader(title: 'Konteks & Privasi AI', onBack: widget.onBack),
+              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: palette.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: palette.muted.withValues(alpha: 0.15)),
-                ),
-                child: Row(
-                  children: [
-                    Image.asset(AppConstants.mascotPath, width: 64, height: 64, fit: BoxFit.contain),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Asisten Hewan Cerdas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: palette.ink)),
-                          const SizedBox(height: 4),
-                          Text('Atur konteks yang boleh digunakan untuk membantu menjawab pertanyaan.', style: TextStyle(fontSize: 12, color: palette.muted, height: 1.35)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              _buildSwitchRow(
-                icon: VetIconName.paw,
-                title: 'Gunakan profil Mochi',
-                subtitle: 'Nama, jenis, usia, dan berat dasar untuk rekomendasi.',
-                value: _useProfile,
-                onChanged: (v) => setState(() => _useProfile = v),
-                palette: palette,
-              ),
-              const SizedBox(height: 12),
-              _buildSwitchRow(
-                icon: VetIconName.heart,
-                title: 'Gunakan riwayat rekam medis',
-                subtitle: 'Hanya informasi medis yang telah disetujui klinik.',
-                value: _useMedicalRecords,
-                onChanged: (v) => setState(() => _useMedicalRecords = v),
-                palette: palette,
-              ),
-              const SizedBox(height: 20),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: palette.surface2,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Tentang Batasan AI', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: palette.ink)),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Tanya AI memberikan edukasi dan panduan pertolongan pertama secara umum. AI tidak mendiagnosis penyakit, tidak meresepkan obat keras, dan bukan pengganti dokter hewan.',
-                      style: TextStyle(fontSize: 12.5, color: palette.muted, height: 1.4),
+                    SwitchListTile(
+                      title: const Text('Gunakan Profil Hewan'),
+                      subtitle: const Text(
+                          'Sertakan spesies, usia, berat, dan alergi dalam jawaban AI'),
+                      value: useProfile,
+                      onChanged: _saving
+                          ? null
+                          : (v) => updateSettings(nextProfile: v),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('Gunakan Ringkasan Riwayat Medis'),
+                      subtitle: const Text(
+                          'Izinkan AI membaca riwayat diagnosis non-rahasia'),
+                      value: useMedical,
+                      onChanged: _saving
+                          ? null
+                          : (v) => updateSettings(nextMedical: v),
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              Center(
-                child: TextButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Seluruh riwayat percakapan AI telah dihapus')),
-                    );
-                  },
-                  child: const Text('Hapus Semua Riwayat AI', style: TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.w700)),
                 ),
               ),
             ],
@@ -554,45 +561,4 @@ class _AISettingsScreenState extends State<AISettingsScreen> {
       ),
     );
   }
-
-  Widget _buildSwitchRow({
-    required VetIconName icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    required VetThemePalette palette,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.muted.withValues(alpha: 0.15)),
-      ),
-      child: Row(
-        children: [
-          VetIcon(name: icon, size: 22, color: palette.primary),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: palette.ink)),
-                const SizedBox(height: 2),
-                Text(subtitle, style: TextStyle(fontSize: 12, color: palette.muted)),
-              ],
-            ),
-          ),
-          Switch(
-            value: value,
-            activeTrackColor: palette.primary,
-            activeThumbColor: Colors.white,
-            onChanged: onChanged,
-          ),
-        ],
-      ),
-    );
-  }
 }
-

@@ -1,307 +1,305 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
+
 import '../core/constants/app_constants.dart';
 import '../core/theme/theme_provider.dart';
-import '../core/icons/vet_icons.dart';
-import '../widgets/vet_logo.dart';
+import '../state/app_controller.dart';
 import '../widgets/custom_buttons.dart';
+import '../widgets/vet_logo.dart';
 
 class SplashScreen extends StatefulWidget {
-  final VoidCallback onFinish;
+  const SplashScreen({
+    super.key,
+    required this.onFinish,
+  });
 
-  const SplashScreen({super.key, required this.onFinish});
+  final ValueChanged<bool> onFinish;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _scaleAnimation;
-  late Animation<double> _fadeAnimation;
-  Timer? _timer;
+class _SplashScreenState extends State<SplashScreen> {
+  double _progress = 0.0;
+  bool _restoringStarted = false;
 
   @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
-    _scaleAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutBack),
-    );
-    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
-    );
-    _controller.forward();
-
-    _timer = Timer(const Duration(milliseconds: 2200), () {
-      if (mounted) widget.onFinish();
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_restoringStarted) {
+      _restoringStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _boot();
+        }
+      });
+    }
   }
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _controller.dispose();
-    super.dispose();
+  Future<void> _boot() async {
+    Future.delayed(const Duration(milliseconds: 120), () {
+      if (mounted) setState(() => _progress = 0.45);
+    });
+    final app = AppStateScope.of(context);
+    final restoreFuture = app.restoreSession();
+    final delayFuture = Future<void>.delayed(const Duration(milliseconds: 900));
+    final authenticated = await restoreFuture;
+    await delayFuture;
+    if (!mounted) return;
+    setState(() => _progress = 1.0);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    if (!mounted) return;
+    widget.onFinish(authenticated);
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
-
     return Scaffold(
       backgroundColor: palette.bg,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onFinish,
-        child: Stack(
-          children: [
-            // Blob decorations
-            Positioned(
-              top: -80,
-              right: -60,
-              child: Container(
-                width: 220,
-                height: 220,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: palette.peach.withValues(alpha: 0.35),
+      body: Stack(
+        children: [
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const VetLogo(tagline: AppConstants.appTagline),
+                const SizedBox(height: 28),
+                Container(
+                  width: 148,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: palette.surface2,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 450),
+                      curve: Curves.easeOutCubic,
+                      width: 148 * _progress,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: palette.primary,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            bottom: 36,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Text(
+                AppConstants.appVersion,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: palette.muted,
+                  letterSpacing: 0.4,
                 ),
               ),
             ),
-            Positioned(
-              bottom: -90,
-              left: -70,
-              child: Container(
-                width: 240,
-                height: 240,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: palette.sage.withValues(alpha: 0.45),
-                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class WelcomeScreen extends StatelessWidget {
+  const WelcomeScreen({super.key, required this.onNavigate});
+
+  final ValueChanged<String> onNavigate;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ThemeScope.of(context);
+    return Scaffold(
+      backgroundColor: palette.bg,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - 40).clamp(0.0, double.infinity),
               ),
-            ),
-            Center(
-              child: FadeTransition(
-                opacity: _fadeAnimation,
-                child: ScaleTransition(
-                  scale: _scaleAnimation,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
                     children: [
-                      const VetLogo(tagline: 'Platform Kesehatan Hewan Terpadu'),
-                      const SizedBox(height: 36),
-                      // Mascot Image
-                      Image.asset(
-                        AppConstants.mascotPath,
-                        width: 190,
-                        height: 190,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          width: 140,
-                          height: 140,
-                          decoration: BoxDecoration(
-                            color: palette.primary.withValues(alpha: 0.1),
-                            shape: BoxShape.circle,
+                      const SizedBox(height: 12),
+                      Container(
+                        width: 134,
+                        height: 134,
+                        decoration: BoxDecoration(
+                          color: palette.sage,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16.0),
+                          child: ClipOval(
+                            child: Image.asset(
+                              AppConstants.mascotPath,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) =>
+                                  const VetLogo(compact: true),
+                            ),
                           ),
-                          child: Icon(Icons.pets, size: 70, color: palette.primary),
                         ),
                       ),
-                      const SizedBox(height: 40),
-                      SizedBox(
-                        width: 140,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: LinearProgressIndicator(
-                            minHeight: 4,
-                            backgroundColor: palette.muted.withValues(alpha: 0.2),
-                            valueColor: AlwaysStoppedAnimation<Color>(palette.primary),
-                          ),
+                      const SizedBox(height: 22),
+                      Text(
+                        'Rawat hewan kesayangan\ntanpa ribet',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: palette.ink,
+                          height: 1.2,
+                          letterSpacing: -0.4,
                         ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Pantau jadwal vaksinasi, booking klinik hewan, dan akses catatan medis kapan saja.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: palette.muted,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      _FeatureItem(
+                        icon: Icons.event_available_rounded,
+                        iconBg: palette.sage,
+                        title: 'Booking & antrean langsung',
+                        subtitle:
+                            'Pilih klinik terdekat & pantau giliran dari rumah',
                       ),
                       const SizedBox(height: 12),
+                      _FeatureItem(
+                        icon: Icons.folder_shared_rounded,
+                        iconBg: palette.peach,
+                        title: 'Rekam medis digital aman',
+                        subtitle:
+                            'Riwayat vaksin, resep dokter, & kontrol ulang rapi',
+                      ),
+                      const SizedBox(height: 12),
+                      _FeatureItem(
+                        icon: Icons.auto_awesome_rounded,
+                        iconBg: palette.lavender,
+                        title: 'Konsultasi asisten Tanya AI',
+                        subtitle:
+                            'Jawaban cepat 24/7 terkait perawatan harian hewan',
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                  ),
+                  Column(
+                    children: [
+                      PrimaryButton(
+                        text: 'Mulai Sekarang',
+                        onPressed: () => onNavigate('register'),
+                      ),
+                      const SizedBox(height: 10),
+                      SecondaryButton(
+                        text: 'Masuk ke Akun',
+                        onPressed: () => onNavigate('login'),
+                      ),
+                      const SizedBox(height: 16),
                       Text(
-                        'Memuat aplikasi...',
+                        'Dengan masuk, kamu menyetujui Syarat & Ketentuan serta Kebijakan Privasi VetClinic.io.',
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
                           color: palette.muted,
+                          height: 1.4,
                         ),
                       ),
                     ],
                   ),
-                ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-class WelcomeScreen extends StatefulWidget {
-  final VoidCallback onLogin;
-  final VoidCallback onRegister;
-
-  const WelcomeScreen({
-    super.key,
-    required this.onLogin,
-    required this.onRegister,
+class _FeatureItem extends StatelessWidget {
+  const _FeatureItem({
+    required this.icon,
+    required this.iconBg,
+    required this.title,
+    required this.subtitle,
   });
 
-  @override
-  State<WelcomeScreen> createState() => _WelcomeScreenState();
-}
-
-class _WelcomeScreenState extends State<WelcomeScreen> {
-  int _slide = 0;
-
-  final List<List<String>> _copy = [
-    [
-      'Semua Kesehatan Hewan dalam Satu Tempat',
-      'Pantau rekam medis, jadwal kunjungan, dan perawatan hewan kesayanganmu.',
-    ],
-    [
-      'Temukan Klinik dan Buat Janji',
-      'Temukan klinik terpercaya dan jadwalkan kunjungan dengan mudah.',
-    ],
-    [
-      'Jaga Kesehatan Mereka Bersama',
-      'Pengingat vaksin, riwayat kesehatan, dan bantuan informasi perawatan.',
-    ],
-  ];
+  final IconData icon;
+  final Color iconBg;
+  final String title;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
-
-    return Scaffold(
-      backgroundColor: palette.bg,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Column(
-            children: [
-              // Top Bar
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const VetLogo(),
-                  TextButton(
-                    onPressed: widget.onLogin,
-                    child: Text(
-                      'Lewati',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: palette.muted,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              // Hero Mascot
-              Image.asset(
-                AppConstants.mascotPath,
-                width: 220,
-                height: 220,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  width: 180,
-                  height: 180,
-                  decoration: BoxDecoration(
-                    color: palette.primary.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.pets, size: 80, color: palette.primary),
-                ),
-              ),
-              const Spacer(),
-              // Eyebrow and Title
-              Text(
-                'KESEHATAN HEWAN, LEBIH DEKAT',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: palette.primary,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              const SizedBox(height: 10),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Text(
-                  _copy[_slide][0],
-                  key: ValueKey<int>(_slide),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                    color: palette.ink,
-                    letterSpacing: -0.5,
-                    height: 1.2,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Text(
-                  _copy[_slide][1],
-                  key: ValueKey<int>(_slide + 100),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: palette.muted,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              // Dots Indicator
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(
-                  _copy.length,
-                  (index) => AnimatedContainer(
-                    duration: const Duration(milliseconds: 250),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    width: index == _slide ? 22 : 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: index == _slide ? palette.primary : palette.muted.withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              PrimaryButton(
-                label: _slide < 2 ? 'Lanjutkan' : 'Mulai Sekarang',
-                icon: const VetIcon(name: VetIconName.arrow, size: 18, color: Colors.white),
-                onPressed: () {
-                  if (_slide < 2) {
-                    setState(() => _slide++);
-                  } else {
-                    widget.onLogin();
-                  }
-                },
-              ),
-              const SizedBox(height: 10),
-              SecondaryButton(
-                label: 'Daftar Akun',
-                onPressed: widget.onRegister,
-              ),
-              const SizedBox(height: 10),
-            ],
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: palette.ink.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
-        ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, size: 20, color: palette.ink),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

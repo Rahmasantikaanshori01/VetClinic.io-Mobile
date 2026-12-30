@@ -1,56 +1,654 @@
 import 'package:flutter/material.dart';
-import '../core/constants/app_constants.dart';
+
 import '../core/theme/theme_provider.dart';
-import '../core/icons/vet_icons.dart';
+import '../state/app_controller.dart';
 import '../widgets/custom_badge.dart';
+import '../widgets/custom_header.dart';
 
-class HomeScreen extends StatelessWidget {
-  final Function(String screen) onNavigate;
-
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.onNavigate});
+
+  final ValueChanged<String> onNavigate;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final app = AppStateScope.maybeOf(context);
+      if (app != null &&
+          app.isAuthenticated &&
+          app.pets.isEmpty &&
+          !app.loadingDashboard) {
+        app.loadDashboardData();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final user = app.currentUser;
+    final activePet = app.selectedPet ??
+        (app.pets.isNotEmpty ? app.pets.first : null);
+    final upcomingBooking = app.appointments.where((b) => b.isActive).isNotEmpty
+        ? app.appointments.where((b) => b.isActive).first
+        : null;
+    final unpaidCount = app.invoices.where((i) => i.canPay).length;
 
-    return Scaffold(
-      backgroundColor: palette.bg,
-      body: SafeArea(
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        color: palette.primary,
+        onRefresh: () => app.loadDashboardData(),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.only(left: 20, right: 20, top: 16, bottom: 28),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 100),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Top Greeting & Notification Bar
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Selamat datang kembali',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: palette.muted,
-                        ),
+              // 1. Header with Greeting & Bell
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          UserAvatar(
+                            size: 44,
+                            imageUrl: user?.avatarUrl,
+                            initials: user?.initials ?? 'PO',
+                            fontSize: 15,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Halo, ${user?.firstName ?? 'Sahabat'} 👋',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: palette.ink,
+                                  ),
+                                ),
+                                Text(
+                                  'Bagaimana kabar anabulmu?',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: palette.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Halo, Rahma!',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
-                          color: palette.ink,
-                          letterSpacing: -0.5,
+                    ),
+                    const SizedBox(width: 8),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        CircleIconButton(
+                          icon: Icons.notifications_none_rounded,
+                          onPressed: () => widget.onNavigate('notifications'),
                         ),
+                        if (app.unreadNotificationsCount > 0)
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFD32F2F),
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: palette.bg, width: 1.5),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              if (app.dashboardError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: palette.pink.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.wifi_off_rounded,
+                            size: 18, color: palette.ink),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            app.dashboardError!,
+                            style: TextStyle(fontSize: 12, color: palette.ink),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => app.loadDashboardData(),
+                          child: const Text('Coba lagi'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+              // 2. Hero Card
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: palette.primary,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: palette.primary.withValues(alpha: 0.25),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
                       ),
                     ],
                   ),
-                  GestureDetector(
-                    onTap: () => onNavigate('notifications'),
-                    child: Stack(
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        right: -30,
+                        top: -30,
+                        child: Container(
+                          width: 110,
+                          height: 110,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              '${app.pets.length} Hewan Terdaftar',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Butuh cek dokter\nuntuk anabul?',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Booking dokter tanpa antre & pantau antrean dari genggaman.',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              GestureDetector(
+                                onTap: () {
+                                  app.bookingPreselectedClinicId = null;
+                                  app.bookingPreselectedVaccination = false;
+                                  widget.onNavigate('booking');
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: palette.yellow,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Text(
+                                    'Booking Klinik',
+                                    style: TextStyle(
+                                      color: palette.ink,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => widget.onNavigate('queue'),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Text(
+                                    app.liveQueue?.queue != null
+                                        ? 'Antrean ${app.liveQueue!.queue!.number}'
+                                        : (upcomingBooking != null
+                                            ? 'Antrean & QR'
+                                            : 'Cek Antrean'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
+              // 3. Quick Services (4 Columns)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Layanan Cepat',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _QuickActionTile(
+                          emoji: '🏥',
+                          label: 'Klinik',
+                          bg: palette.sage,
+                          onTap: () => widget.onNavigate('clinics'),
+                        ),
+                        _QuickActionTile(
+                          emoji: '📅',
+                          label: 'Booking',
+                          bg: palette.peach,
+                          onTap: () {
+                            app.bookingPreselectedClinicId = null;
+                            app.bookingPreselectedVaccination = false;
+                            widget.onNavigate('booking');
+                          },
+                        ),
+                        _QuickActionTile(
+                          emoji: '💉',
+                          label: 'Vaksin',
+                          bg: palette.lavender,
+                          onTap: () => widget.onNavigate('vaccines'),
+                        ),
+                        _QuickActionTile(
+                          emoji: '💳',
+                          label: unpaidCount > 0 ? 'Tagihan ($unpaidCount)' : 'Tagihan',
+                          bg: palette.pink,
+                          onTap: () => widget.onNavigate('payments'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // 4. Active Pet Summary Card (real data or empty onboarding)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Hewan Kesayangan',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: palette.ink,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () => widget.onNavigate('pets'),
+                          child: Text(
+                            'Kelola Semua',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: palette.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (app.loadingPets && app.pets.isEmpty)
+                      _HomeShimmerCard(palette: palette)
+                    else if (activePet == null)
+                      _EmptyPetCard(
+                        palette: palette,
+                        onAdd: () {
+                          app.editingPet = null;
+                          widget.onNavigate('pet-form');
+                        },
+                      )
+                    else
+                      GestureDetector(
+                        onTap: () {
+                          app.selectedPet = activePet;
+                          widget.onNavigate('pet-detail');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: palette.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: palette.ink.withValues(alpha: 0.04),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: palette.sage,
+                                  borderRadius: BorderRadius.circular(16),
+                                  image: activePet.photoUrl != null
+                                      ? DecorationImage(
+                                          image: NetworkImage(activePet.photoUrl!),
+                                          fit: BoxFit.cover,
+                                        )
+                                      : null,
+                                ),
+                                child: activePet.photoUrl == null
+                                    ? Center(
+                                        child: Text(
+                                          activePet.emoji,
+                                          style: const TextStyle(fontSize: 26),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            activePet.name,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w800,
+                                              color: palette.ink,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        CustomBadge(
+                                          text: activePet.status,
+                                          tone: activePet.isHealthy
+                                              ? 'sage'
+                                              : 'yellow',
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${activePet.species} • ${activePet.breed} • ${activePet.weight}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: palette.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right_rounded,
+                                  color: palette.muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
+              // 5. Upcoming Schedule / Live Queue Card
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Jadwal Terdekat',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: palette.ink,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () => widget.onNavigate('history'),
+                          child: Text(
+                            'Semua Jadwal',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: palette.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (upcomingBooking == null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: palette.surface2,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(Icons.event_note_rounded,
+                                  color: palette.muted),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Belum ada janji temu aktif',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: palette.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Buat jadwal pemeriksaan atau vaksinasi untuk hewanmu.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: palette.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      GestureDetector(
+                        onTap: () {
+                          app.selectedBooking = upcomingBooking;
+                          widget.onNavigate('booking-detail');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: palette.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: palette.ink.withValues(alpha: 0.04),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      upcomingBooking.bookingCode,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: palette.primary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  CustomBadge(
+                                    text: upcomingBooking.statusLabel,
+                                    tone: upcomingBooking.status == 'confirmed'
+                                        ? 'sage'
+                                        : 'teal',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '${upcomingBooking.petName} — ${upcomingBooking.serviceName}',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: palette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${upcomingBooking.clinicName} • ${upcomingBooking.date} ${upcomingBooking.time} WIB',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
+              // 6. Shortcut Banner for Medical / AI
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: GestureDetector(
+                  onTap: () => widget.onNavigate('medical'),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: palette.sage,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Row(
                       children: [
                         Container(
                           width: 44,
@@ -58,447 +656,39 @@ class HomeScreen extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: palette.surface,
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: palette.muted.withValues(alpha: 0.15),
-                            ),
                           ),
-                          child: Center(
-                            child: VetIcon(
-                              name: VetIconName.bell,
-                              size: 20,
-                              color: palette.ink,
-                            ),
+                          child: Icon(Icons.medical_information_rounded,
+                              color: palette.primary),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Buku Medis & Vaksin Digital',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: palette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Rekam medis, resep obat, dan jadwal kontrol ulang',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: palette.ink.withValues(alpha: 0.75),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Positioned(
-                          top: 10,
-                          right: 11,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE53935),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ),
+                        Icon(Icons.arrow_forward_ios_rounded,
+                            size: 16, color: palette.ink),
                       ],
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Active Pet Hero Card
-              GestureDetector(
-                onTap: () => onNavigate('pet'),
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        palette.surface,
-                        palette.surface2,
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: palette.muted.withValues(alpha: 0.16),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: palette.ink.withValues(alpha: 0.05),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  padding: const EdgeInsets.all(18),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const CustomBadge(text: 'Mochi aktif', tone: 'sage'),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Mochi',
-                              style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
-                                color: palette.ink,
-                                letterSpacing: -0.4,
-                              ),
-                            ),
-                            Text(
-                              'Kucing Persia · 2 tahun',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: palette.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                _buildStatChip(context, '3.2', 'kg'),
-                                const SizedBox(width: 8),
-                                _buildStatChip(context, 'Sehat', 'kondisi'),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Lihat profil',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: palette.primary,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                VetIcon(
-                                  name: VetIconName.arrow,
-                                  size: 15,
-                                  color: palette.primary,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      Image.asset(
-                        AppConstants.mascotPath,
-                        width: 110,
-                        height: 110,
-                        fit: BoxFit.contain,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Section: Layanan Cepat
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Layanan Cepat',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: palette.ink,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => onNavigate('clinics'),
-                    child: Text(
-                      'Lihat semua',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: palette.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              // 4 Quick Actions Grid
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildQuickAction(
-                      context: context,
-                      label: 'Booking\nKunjungan',
-                      icon: VetIconName.calendar,
-                      tileColor: palette.peach,
-                      onTap: () => onNavigate('booking'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _buildQuickAction(
-                      context: context,
-                      label: 'Rekam\nMedis',
-                      icon: VetIconName.heart,
-                      tileColor: palette.sage,
-                      onTap: () => onNavigate('medical'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _buildQuickAction(
-                      context: context,
-                      label: 'Tanya\nAI',
-                      icon: VetIconName.spark,
-                      tileColor: palette.lavender,
-                      onTap: () => onNavigate('ai'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _buildQuickAction(
-                      context: context,
-                      label: 'QR &\nAntrean',
-                      icon: VetIconName.qr,
-                      tileColor: palette.yellow,
-                      onTap: () => onNavigate('queue'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 26),
-
-              // Section: Janji Temu Mendatang
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Janji Temu Mendatang',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: palette.ink,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => onNavigate('history'),
-                    child: Text(
-                      'Lihat semua',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: palette.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              GestureDetector(
-                onTap: () => onNavigate('queue'),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: palette.muted.withValues(alpha: 0.15),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: palette.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '12',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                color: palette.primary,
-                              ),
-                            ),
-                            Text(
-                              'Nov',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: palette.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Klinik Satwa Sejahtera',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: palette.ink,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Konsultasi umum · 09.00',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: palette.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Mochi',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: palette.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      VetIcon(
-                        name: VetIconName.chevron,
-                        size: 20,
-                        color: palette.muted,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Section: Pengingat Kesehatan
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: palette.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: palette.muted.withValues(alpha: 0.15)),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFE8E3),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Center(
-                        child: VetIcon(
-                          name: VetIconName.medicine,
-                          size: 22,
-                          color: Color(0xFFBA3821),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const CustomBadge(text: 'Pengingat kesehatan', tone: 'orange'),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Vaksin rabies Mochi',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w800,
-                              color: palette.ink,
-                            ),
-                          ),
-                          Text(
-                            'Jadwal berikutnya dalam 8 hari.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.muted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        side: BorderSide(color: palette.primary),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: () => onNavigate('vaccines'),
-                      child: Text(
-                        'Lihat',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: palette.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Tips Card
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: palette.sage.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'TIPS HARI INI',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: palette.primary,
-                              letterSpacing: 1.1,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Jaga kesehatan hewan kesayangan bersama VetClinic.io',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: palette.ink,
-                              height: 1.25,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: palette.primary,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            onPressed: () => onNavigate('ai'),
-                            child: const Text(
-                              'Tanya asisten AI',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Image.asset(
-                      AppConstants.mascotPath,
-                      width: 85,
-                      height: 85,
-                      fit: BoxFit.contain,
-                    ),
-                  ],
                 ),
               ),
             ],
@@ -507,77 +697,46 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildStatChip(BuildContext context, String val, String unit) {
+class _QuickActionTile extends StatelessWidget {
+  const _QuickActionTile({
+    required this.emoji,
+    required this.label,
+    required this.bg,
+    required this.onTap,
+  });
+
+  final String emoji;
+  final String label;
+  final Color bg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: palette.surface2,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: RichText(
-        text: TextSpan(
-          style: TextStyle(fontSize: 12, color: palette.ink),
-          children: [
-            TextSpan(
-              text: '$val ',
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            TextSpan(
-              text: unit,
-              style: TextStyle(color: palette.muted, fontSize: 11),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickAction({
-    required BuildContext context,
-    required String label,
-    required VetIconName icon,
-    required Color tileColor,
-    required VoidCallback onTap,
-  }) {
-    final palette = ThemeScope.of(context);
-
     return GestureDetector(
       onTap: onTap,
       child: Column(
         children: [
           Container(
-            width: 58,
-            height: 58,
+            width: 64,
+            height: 64,
             decoration: BoxDecoration(
-              color: tileColor,
+              color: bg,
               borderRadius: BorderRadius.circular(18),
-              boxShadow: [
-                BoxShadow(
-                  color: tileColor.withValues(alpha: 0.35),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
             ),
             child: Center(
-              child: VetIcon(
-                name: icon,
-                size: 24,
-                color: palette.ink,
-              ),
+              child: Text(emoji, style: const TextStyle(fontSize: 26)),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 7),
           Text(
             label,
-            textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
               color: palette.ink,
-              height: 1.2,
             ),
           ),
         ],
@@ -586,3 +745,102 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+class _HomeShimmerCard extends StatelessWidget {
+  const _HomeShimmerCard({required this.palette});
+  final VetThemePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 78,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.5,
+            color: palette.primary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyPetCard extends StatelessWidget {
+  const _EmptyPetCard({required this.palette, required this.onAdd});
+
+  final VetThemePalette palette;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: palette.sage,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Center(
+              child: Text('🐾', style: TextStyle(fontSize: 22)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Belum ada hewan terdaftar',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Tambahkan profil anabul pertamamu untuk mulai booking.',
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: onAdd,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: palette.primary,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Tambah',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

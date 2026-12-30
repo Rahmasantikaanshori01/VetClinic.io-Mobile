@@ -28,65 +28,75 @@ class CustomBottomNav extends StatelessWidget {
         ],
         borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      padding: const EdgeInsets.only(top: 8, bottom: 16, left: 16, right: 16),
+      padding: const EdgeInsets.only(top: 8, bottom: 16, left: 8, right: 8),
       child: SafeArea(
         top: false,
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _buildNavItem(
-              context: context,
-              icon: VetIconName.home,
-              label: 'Beranda',
-              target: 'home',
-              isActive: currentScreen == 'home',
+            Expanded(
+              child: _buildNavItem(
+                context: context,
+                icon: VetIconName.home,
+                label: 'Beranda',
+                target: 'home',
+                isActive: currentScreen == 'home',
+              ),
             ),
-            _buildNavItem(
-              context: context,
-              icon: VetIconName.history,
-              label: 'Riwayat',
-              target: 'history',
-              isActive: currentScreen == 'history',
+            Expanded(
+              child: _buildNavItem(
+                context: context,
+                icon: VetIconName.history,
+                label: 'Riwayat',
+                target: 'history',
+                isActive: currentScreen == 'history',
+              ),
             ),
             // Floating Center QR/Queue button
-            GestureDetector(
-              onTap: () => onNavigate('queue'),
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: palette.primary,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: palette.primary.withValues(alpha: 0.35),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: GestureDetector(
+                onTap: () => onNavigate('queue'),
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: palette.primary,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: palette.primary.withValues(alpha: 0.35),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Center(
+                    child: VetIcon(
+                      name: VetIconName.qr,
+                      size: 22,
+                      color: Colors.white,
                     ),
-                  ],
-                ),
-                child: const Center(
-                  child: VetIcon(
-                    name: VetIconName.qr,
-                    size: 22,
-                    color: Colors.white,
                   ),
                 ),
               ),
             ),
-            _buildNavItem(
-              context: context,
-              icon: VetIconName.spark,
-              label: 'Tanya AI',
-              target: 'ai',
-              isActive: currentScreen == 'ai',
+            Expanded(
+              child: _buildNavItem(
+                context: context,
+                icon: VetIconName.spark,
+                label: 'Tanya AI',
+                target: 'ai',
+                isActive: currentScreen == 'ai',
+              ),
             ),
-            _buildNavItem(
-              context: context,
-              icon: VetIconName.user,
-              label: 'Profil',
-              target: 'profile',
-              isActive: currentScreen == 'profile',
+            Expanded(
+              child: _buildNavItem(
+                context: context,
+                icon: VetIconName.user,
+                label: 'Profil',
+                target: 'profile',
+                isActive: currentScreen == 'profile',
+              ),
             ),
           ],
         ),
@@ -118,8 +128,11 @@ class CustomBottomNav extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
               color: color,
             ),

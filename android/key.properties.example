@@ -1,0 +1,9 @@
+# Release Android Keystore Configuration Template
+# Copy to android/key.properties on the build machine and fill in real values.
+# NEVER commit android/key.properties or keystore files (.jks/.keystore) to Git.
+
+storePassword=
+keyPassword=
+keyAlias=
+storeFile=
+

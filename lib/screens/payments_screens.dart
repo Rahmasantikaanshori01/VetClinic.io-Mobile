@@ -1,168 +1,211 @@
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
-import '../core/constants/app_constants.dart';
+
+import '../core/network/api_client.dart';
 import '../core/theme/theme_provider.dart';
-import '../core/icons/vet_icons.dart';
+import '../state/app_controller.dart';
 import '../widgets/custom_badge.dart';
 import '../widgets/custom_buttons.dart';
 import '../widgets/custom_header.dart';
-import '../widgets/vet_logo.dart';
 
 class PaymentsScreen extends StatefulWidget {
-  final Function(String screen) onNavigate;
+  const PaymentsScreen({
+    super.key,
+    required this.onBack,
+    required this.onNavigate,
+  });
 
-  const PaymentsScreen({super.key, required this.onNavigate});
+  final VoidCallback onBack;
+  final ValueChanged<String> onNavigate;
 
   @override
   State<PaymentsScreen> createState() => _PaymentsScreenState();
 }
 
 class _PaymentsScreenState extends State<PaymentsScreen> {
-  String _filter = 'Semua';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppStateScope.maybeOf(context)?.refreshBilling();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final unpaidTotal = app.invoices
+        .where((i) => i.canPay)
+        .fold<double>(0, (acc, i) => acc + i.remainingAmount);
 
     return Scaffold(
       backgroundColor: palette.bg,
       body: SafeArea(
-        child: Column(
-          children: [
-            CustomHeader(
-              title: 'Pembayaran',
-              onBack: () => widget.onNavigate('history'),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [palette.surface, palette.surface2]),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Total transaksi tahun ini', style: TextStyle(fontSize: 12.5, color: palette.muted)),
-                    const SizedBox(height: 4),
-                    Text('Rp 1.240.000', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: palette.ink)),
-                    const SizedBox(height: 2),
-                    Text('8 transaksi selesai', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: palette.primary)),
-                  ],
-                ),
-              ),
-            ),
-            // Filter Tabs
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: ['Semua', 'Belum dibayar', 'Dibayar'].map((item) {
-                  final isSel = _filter == item;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(item),
-                      selected: isSel,
-                      selectedColor: palette.primary,
-                      backgroundColor: palette.surface,
-                      labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: isSel ? Colors.white : palette.ink,
+        child: RefreshIndicator(
+          color: palette.primary,
+          onRefresh: () => app.refreshBilling(),
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CustomHeader(title: 'Pembayaran & Tagihan', onBack: widget.onBack),
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: palette.primary,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sisa Tagihan Belum Lunas',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.8),
+                          fontSize: 12,
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      onSelected: (val) {
-                        if (val) setState(() => _filter = item);
+                      const SizedBox(height: 6),
+                      Text(
+                        'Rp ${_fmtIdr(unpaidTotal)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (app.loadingBilling && app.invoices.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (app.billingError != null && app.invoices.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(app.billingError!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        SecondaryButton(
+                          text: 'Muat Ulang',
+                          onPressed: () => app.refreshBilling(),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (app.invoices.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Center(
+                      child: Text(
+                        'Belum ada tagihan atau riwayat transaksi.',
+                        style: TextStyle(color: palette.muted),
+                      ),
+                    ),
+                  )
+                else
+                  ...app.invoices.map(
+                    (inv) => GestureDetector(
+                      onTap: () {
+                        app.selectedInvoice = inv;
+                        if (inv.numericId != null) {
+                          app.loadInvoiceDetail(inv.numericId!);
+                        }
+                        widget.onNavigate(
+                            inv.canPay ? 'payment-checkout' : 'receipt');
                       },
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  inv.invoiceNumber,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: palette.primary,
+                                  ),
+                                ),
+                                CustomBadge(
+                                  text: inv.statusLabel,
+                                  tone: inv.isSettled
+                                      ? 'sage'
+                                      : (inv.hasPendingPayment
+                                          ? 'teal'
+                                          : 'yellow'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        inv.petName,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w800,
+                                          color: palette.ink,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${inv.clinicName} • ${inv.date}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: palette.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  inv.formattedTotal,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: palette.ink,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  );
-                }).toList(),
-              ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  if (_filter == 'Semua' || _filter == 'Belum dibayar')
-                    _buildInvoiceCard(
-                      palette: palette,
-                      clinic: 'Klinik Satwa Sejahtera',
-                      date: '12 Nov 2025 · Mochi',
-                      amount: 'Rp 285.000',
-                      status: 'Belum dibayar',
-                      tone: 'orange',
-                      onTap: () => widget.onNavigate('payment'),
-                    ),
-                  if (_filter == 'Semua' || _filter == 'Dibayar')
-                    _buildInvoiceCard(
-                      palette: palette,
-                      clinic: 'Klinik Hewan PawCare',
-                      date: '5 Sep 2025 · Mochi',
-                      amount: 'Rp 250.000',
-                      status: 'Dibayar',
-                      tone: 'sage',
-                      onTap: () => widget.onNavigate('receipt'),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInvoiceCard({
-    required VetThemePalette palette,
-    required String clinic,
-    required String date,
-    required String amount,
-    required String status,
-    required String tone,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: palette.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: palette.primary.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: VetIcon(
-                name: status == 'Dibayar' ? VetIconName.check : VetIconName.receipt,
-                size: 20,
-                color: palette.primary,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CustomBadge(text: status, tone: tone),
-                  const SizedBox(height: 4),
-                  Text(clinic, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: palette.ink)),
-                  Text(date, style: TextStyle(fontSize: 12, color: palette.muted)),
-                ],
-              ),
-            ),
-            Text(amount, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: palette.ink)),
-          ],
+          ),
         ),
       ),
     );
@@ -170,20 +213,98 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 }
 
 class PaymentCheckoutScreen extends StatefulWidget {
-  final Function(String screen) onNavigate;
+  const PaymentCheckoutScreen({
+    super.key,
+    required this.onBack,
+    required this.onNavigate,
+  });
 
-  const PaymentCheckoutScreen({super.key, required this.onNavigate});
+  final VoidCallback onBack;
+  final ValueChanged<String> onNavigate;
 
   @override
   State<PaymentCheckoutScreen> createState() => _PaymentCheckoutScreenState();
 }
 
 class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
-  String _method = 'QRIS';
+  String _selectedMethodCode = 'qris';
+  final _refCtrl = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _refCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final app = AppStateScope.of(context);
+    final inv = app.selectedInvoice;
+    final invId = inv?.numericId;
+    if (inv == null || invId == null) return;
+
+    if (_selectedMethodCode == 'tunai') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pembayaran tunai diselesaikan langsung di meja kasir klinik dengan menyebutkan nomor invoice.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      await app.submitPayment(
+        invoiceId: invId,
+        paymentMethodCode: _selectedMethodCode,
+        amount: inv.remainingAmount,
+        approvalReference: _refCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      widget.onNavigate('payment-result');
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.displayMessage);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final inv = app.selectedInvoice;
+
+    if (inv == null) {
+      return Scaffold(
+        backgroundColor: palette.bg,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                CustomHeader(title: 'Rincian Tagihan', onBack: widget.onBack),
+                const Spacer(),
+                const Text('Belum ada tagihan terpilih.'),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final methods = app.paymentMethods.isNotEmpty
+        ? app.paymentMethods
+        : const [];
 
     return Scaffold(
       backgroundColor: palette.bg,
@@ -193,179 +314,144 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomHeader(
-                title: 'Rincian Pembayaran',
-                onBack: () => widget.onNavigate('payments'),
-              ),
-              const SizedBox(height: 12),
+              CustomHeader(title: 'Rincian & Bayar', onBack: widget.onBack),
+              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.all(18),
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: palette.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Tagihan Kunjungan', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: palette.muted)),
-                    const SizedBox(height: 4),
-                    Text('Klinik Satwa Sejahtera', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: palette.ink)),
-                    const SizedBox(height: 14),
-                    _buildPriceRow('Konsultasi Dokter', 'Rp 100.000', palette),
-                    _buildPriceRow('Amoxicillin Drop 15ml', 'Rp 95.000', palette),
-                    _buildPriceRow('Tindakan Suportif', 'Rp 70.000', palette),
-                    _buildPriceRow('Biaya Administrasi', 'Rp 20.000', palette),
-                    const Divider(height: 24),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Total Pembayaran', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: palette.ink)),
-                        Text('Rp 285.000', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: palette.primary)),
+                        Text(inv.invoiceNumber,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: palette.primary)),
+                        CustomBadge(
+                          text: inv.statusLabel,
+                          tone: 'yellow',
+                        ),
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    Text('${inv.petName} • ${inv.clinicName}',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, color: palette.ink)),
+                    const Divider(height: 22),
+                    ...inv.items.map(
+                      (item) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${item.description} x${item.quantity}',
+                                style: TextStyle(
+                                    fontSize: 13, color: palette.ink),
+                              ),
+                            ),
+                            Text(
+                              'Rp ${_fmtIdr(item.totalPrice)}',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.ink),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 22),
+                    _PriceRow('Total Tagihan', inv.formattedTotal),
+                    if (inv.paidAmount > 0)
+                      _PriceRow('Sudah Dibayar', 'Rp ${_fmtIdr(inv.paidAmount)}'),
+                    _PriceRow('Sisa Pembayaran', inv.formattedRemaining,
+                        bold: true),
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
-              Text('Pilih Metode Pembayaran', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: palette.ink)),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildMethodButton('QRIS', VetIconName.qr, _method == 'QRIS', palette),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _buildMethodButton('Transfer', VetIconName.card, _method == 'Transfer', palette),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _buildMethodButton('Tunai', VetIconName.receipt, _method == 'Tunai', palette),
-                  ),
-                ],
+              const SizedBox(height: 18),
+              Text(
+                'Pilih Metode Pembayaran',
+                style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink),
               ),
-              const SizedBox(height: 20),
-              if (_method == 'QRIS') ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(22),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
+              const SizedBox(height: 10),
+              if (methods.isEmpty)
+                ...['qris', 'transfer', 'tunai'].map(
+                  (code) => _MethodTile(
+                    code: code,
+                    label: code == 'qris'
+                        ? 'QRIS'
+                        : (code == 'transfer'
+                            ? 'Transfer Bank'
+                            : 'Tunai di Kasir Klinik'),
+                    selected: _selectedMethodCode == code,
+                    onTap: () => setState(() => _selectedMethodCode = code),
                   ),
-                  child: Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: QrImageView(
-                          data: '00020101021126580014ID.LINKAJA.WWW011893600014000000000052045999530336054062850005802ID5921KLINIK SATWA SEJAHTE6007JAKARTA61051216062070703A016304',
-                          version: QrVersions.auto,
-                          size: 160.0,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Pindai QR dengan aplikasi m-Banking atau e-Wallet apa saja.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12.5, color: palette.muted),
-                      ),
-                    ],
+                )
+              else
+                ...methods.map(
+                  (m) => _MethodTile(
+                    code: m.code,
+                    label: m.name,
+                    selected: _selectedMethodCode == m.code,
+                    onTap: () => setState(() => _selectedMethodCode = m.code),
                   ),
                 ),
-              ] else if (_method == 'Transfer') ...[
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Transfer Bank BCA', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: palette.ink)),
-                      const SizedBox(height: 4),
-                      Text('Nomor Rekening: 8820 1928 3810', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: palette.primary)),
-                      Text('a.n. Klinik Satwa Sejahtera PT', style: TextStyle(fontSize: 12, color: palette.muted)),
-                    ],
+              if (_selectedMethodCode == 'qris' ||
+                  _selectedMethodCode == 'transfer') ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _refCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Nomor Referensi / Bukti Transfer (Opsional)',
+                    filled: true,
+                    fillColor: palette.surface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
-              ] else ...[
+                const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    color: palette.sage,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Row(
-                    children: [
-                      VetIcon(name: VetIconName.receipt, size: 28, color: palette.primary),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          'Tunjukkan nomor tagihan INV/VTC/1125/0089 kepada kasir klinik setelah sesi pemeriksaan.',
-                          style: TextStyle(fontSize: 12.5, color: palette.ink, height: 1.4),
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    'Pembayaran QRIS/Transfer melalui aplikasi berstatus menunggu verifikasi kasir klinik hingga dikonfirmasi petugas.',
+                    style: TextStyle(fontSize: 12, color: palette.ink),
                   ),
                 ),
               ],
-              const SizedBox(height: 28),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              const SizedBox(height: 20),
               PrimaryButton(
-                label: _method == 'Tunai' ? 'Pilih Pembayaran Tunai' : 'Konfirmasi Pembayaran',
-                onPressed: () => widget.onNavigate('paymentSuccess'),
+                text: _selectedMethodCode == 'tunai'
+                    ? 'Instruksi Pembayaran Tunai'
+                    : (_submitting
+                        ? 'Mengirim Konfirmasi...'
+                        : 'Ajukan Konfirmasi Pembayaran'),
+                isLoading: _submitting,
+                onPressed: _submitting ? null : _submit,
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPriceRow(String item, String price, VetThemePalette palette) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(item, style: TextStyle(fontSize: 13, color: palette.muted)),
-          Text(price, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: palette.ink)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMethodButton(String label, VetIconName icon, bool isSel, VetThemePalette palette) {
-    return GestureDetector(
-      onTap: () => setState(() => _method = label),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: isSel ? palette.primary : palette.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isSel ? palette.primary : palette.muted.withValues(alpha: 0.2),
-          ),
-        ),
-        child: Column(
-          children: [
-            VetIcon(name: icon, size: 20, color: isSel ? Colors.white : palette.ink),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: isSel ? Colors.white : palette.ink,
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -373,57 +459,75 @@ class _PaymentCheckoutScreenState extends State<PaymentCheckoutScreen> {
 }
 
 class PaymentResultScreen extends StatelessWidget {
-  final Function(String screen) onNavigate;
-
   const PaymentResultScreen({super.key, required this.onNavigate});
+
+  final ValueChanged<String> onNavigate;
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final app = AppStateScope.of(context);
+    final payment = app.latestSubmittedPayment;
+    final inv = app.selectedInvoice;
+    final isVerifiedPaid =
+        payment?.status == 'completed' || inv?.isSettled == true;
 
     return Scaffold(
       backgroundColor: palette.bg,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  color: palette.primary.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    color: isVerifiedPaid ? palette.sage : palette.yellow.withValues(alpha: 0.35),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isVerifiedPaid
+                        ? Icons.check_circle_rounded
+                        : Icons.hourglass_top_rounded,
+                    size: 42,
+                    color: palette.primary,
+                  ),
                 ),
-                child: Center(
-                  child: VetIcon(name: VetIconName.check, size: 40, color: palette.primary),
+                const SizedBox(height: 18),
+                Text(
+                  isVerifiedPaid
+                      ? 'Pembayaran Terverifikasi'
+                      : 'Menunggu Verifikasi Kasir',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              Image.asset(AppConstants.mascotPath, width: 130, height: 130, fit: BoxFit.contain),
-              const SizedBox(height: 20),
-              Text(
-                'Pembayaran Berhasil!',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: palette.ink),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Pembayaran sebesar Rp 285.000 telah diterima Klinik Satwa Sejahtera.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: palette.muted),
-              ),
-              const SizedBox(height: 32),
-              PrimaryButton(
-                label: 'Lihat Bukti Pembayaran',
-                onPressed: () => onNavigate('receipt'),
-              ),
-              const SizedBox(height: 12),
-              SecondaryButton(
-                label: 'Kembali ke Beranda',
-                onPressed: () => onNavigate('home'),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  isVerifiedPaid
+                      ? 'Invoice ${inv?.invoiceNumber ?? ''} telah lunas.'
+                      : 'Pengajuan pembayaran ${payment?.paymentNumber ?? ''} via ${payment?.paymentMethodCode.toUpperCase() ?? ''} sudah tercatat dengan status pending dan akan dikonfirmasi oleh kasir klinik.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: palette.muted),
+                ),
+                const SizedBox(height: 24),
+                PrimaryButton(
+                  text: 'Lihat Detail Invoice',
+                  onPressed: () => onNavigate('receipt'),
+                ),
+                const SizedBox(height: 10),
+                SecondaryButton(
+                  text: 'Kembali ke Daftar Tagihan',
+                  onPressed: () => onNavigate('payments'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -432,13 +536,33 @@ class PaymentResultScreen extends StatelessWidget {
 }
 
 class ReceiptScreen extends StatelessWidget {
-  final Function(String screen) onNavigate;
+  const ReceiptScreen({super.key, required this.onBack});
 
-  const ReceiptScreen({super.key, required this.onNavigate});
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
     final palette = ThemeScope.of(context);
+    final inv = AppStateScope.of(context).selectedInvoice;
+
+    if (inv == null) {
+      return Scaffold(
+        backgroundColor: palette.bg,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                CustomHeader(title: 'Ringkasan Invoice', onBack: onBack),
+                const Spacer(),
+                const Text('Tidak ada data invoice.'),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: palette.bg,
@@ -446,79 +570,222 @@ class ReceiptScreen extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomHeader(
-                title: 'Bukti Pembayaran',
-                onBack: () => onNavigate('payments'),
-              ),
-              const SizedBox(height: 12),
+              CustomHeader(title: 'Detail & Bukti Invoice', onBack: onBack),
+              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.all(22),
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: palette.surface,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: palette.muted.withValues(alpha: 0.16)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10),
-                  ],
+                  borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const VetLogo(),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: palette.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                      child: VetIcon(name: VetIconName.check, size: 24, color: palette.primary),
-                    ),
-                    const SizedBox(height: 10),
-                    Text('Pembayaran Berhasil', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: palette.ink)),
-                    Text('12 November 2025 · 09.30 WIB', style: TextStyle(fontSize: 12, color: palette.muted)),
-                    const Divider(height: 32),
-                    _buildReceiptRow('Nomor invoice', 'INV/VTC/1125/0089', palette),
-                    _buildReceiptRow('Klinik', 'Klinik Satwa Sejahtera', palette),
-                    _buildReceiptRow('Hewan', 'Mochi', palette),
-                    _buildReceiptRow('Metode', 'QRIS Dinamis', palette),
-                    _buildReceiptRow('Status', 'Lunas', palette),
-                    const Divider(height: 24),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Total Bayar', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: palette.ink)),
-                        Text('Rp 285.000', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: palette.primary)),
+                        Text(inv.invoiceNumber,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: palette.primary)),
+                        CustomBadge(
+                          text: inv.statusLabel,
+                          tone: inv.isSettled
+                              ? 'sage'
+                              : (inv.hasPendingPayment ? 'teal' : 'yellow'),
+                        ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    Text('${inv.petName} • ${inv.clinicName}',
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: palette.ink)),
+                    Text('Tanggal: ${inv.date}',
+                        style: TextStyle(fontSize: 12, color: palette.muted)),
+                    const Divider(height: 22),
+                    ...inv.items.map(
+                      (i) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                                child: Text('${i.description} x${i.quantity}')),
+                            Text('Rp ${_fmtIdr(i.totalPrice)}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 22),
+                    _PriceRow('Total', inv.formattedTotal, bold: true),
+                    _PriceRow('Dibayar', 'Rp ${_fmtIdr(inv.paidAmount)}'),
+                    _PriceRow('Sisa', inv.formattedRemaining),
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-              PrimaryButton(
-                label: 'Unduh Bukti Pembayaran',
-                icon: const VetIcon(name: VetIconName.download, size: 18, color: Colors.white),
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Bukti pembayaran berhasil diunduh (PDF)')),
-                  );
-                },
-              ),
+              if (inv.payments.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Text(
+                  'Riwayat Transaksi Pembayaran',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: palette.ink),
+                ),
+                const SizedBox(height: 8),
+                ...inv.payments.map(
+                  (p) => Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${p.paymentNumber} (${p.paymentMethodCode.toUpperCase()})',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: palette.ink),
+                              ),
+                              Text(
+                                p.statusLabel,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 12, color: palette.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Rp ${_fmtIdr(p.amount)}',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: palette.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildReceiptRow(String label, String val, VetThemePalette palette) {
+class _MethodTile extends StatelessWidget {
+  const _MethodTile({
+    required this.code,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String code;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ThemeScope.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: selected ? palette.sage : palette.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected ? palette.primary : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              code == 'qris'
+                  ? Icons.qr_code_2_rounded
+                  : (code == 'transfer'
+                      ? Icons.account_balance_rounded
+                      : Icons.payments_outlined),
+              color: palette.primary,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(Icons.check_circle_rounded, color: palette.primary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PriceRow extends StatelessWidget {
+  const _PriceRow(this.label, this.value, {this.bold = false});
+  final String label;
+  final String value;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ThemeScope.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(fontSize: 13, color: palette.muted)),
-          Text(val, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink)),
+          Text(label, style: TextStyle(color: palette.muted, fontSize: 13)),
+          Text(
+            value,
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: bold ? 15 : 13,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
+String _fmtIdr(double amount) {
+  final intVal = amount.round();
+  final digits = intVal.abs().toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    final posFromRight = digits.length - i;
+    buf.write(digits[i]);
+    if (posFromRight > 1 && posFromRight % 3 == 1) buf.write('.');
+  }
+  return intVal < 0 ? '-${buf.toString()}' : buf.toString();
+}
